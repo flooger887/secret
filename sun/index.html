@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>☀️</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Marck+Script&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --amber: #ffb877;
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  html, body { height: 100%; }
+
+  body {
+    position: fixed;                /* stops iOS rubber-band scrolling */
+    inset: 0;
+    overflow: hidden;
+    background: #000;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
+  }
+
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .intro {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    color: var(--amber);
+    font: 300 17px/1.4 -apple-system, system-ui, sans-serif;
+    letter-spacing: .12em;
+    text-shadow: 0 0 12px rgba(255, 140, 60, .55);
+    cursor: pointer;
+    transition: opacity 1.2s ease;
+  }
+  .intro span { animation: breathe 3s ease-in-out infinite; }
+  .intro.hidden { opacity: 0; pointer-events: none; }
+  @keyframes breathe {
+    0%, 100% { opacity: .35; }
+    50% { opacity: 1; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+<div class="intro" id="intro"><span>коснись экрана, солнце</span></div>
+<audio id="song" src="song.mp3" preload="auto" playsinline></audio>
+
+<script src="sync.js"></script>
+<script id="frag" type="x-shader/x-fragment">
+  precision highp float;
+
+  uniform sampler2D uTex;   // r = letters, g = blurred letters (halo)
+  uniform vec2 uRes;
+  uniform float uTime;      // real seconds, only for flicker
+  uniform float uRoots;     // 0..1 roots growth of the current part
+  uniform float uBurn;      // 0..1 how far the fire has spread over the current part
+  uniform float uGlow;      // 0..1 follows the voice
+  uniform float uSun;       // 0..1 sun brightness
+  uniform float uAlpha;     // fade of the current part in and out
+  uniform float uZoom;      // camera: the part slowly drifts and grows
+  uniform vec2 uOffset;
+  uniform float uScale;     // pixels -> ignite time
+  uniform vec2 uCenter;     // sun centre on screen
+  uniform vec3 uSeeds[6];   // xy = where fire starts, z = its delay
+
+  float hash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * noise(p);
+      p *= 2.03;
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    // screen pixel with the origin at the top-left, then the same point in the part's own layout
+    vec2 screen = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+    vec2 px = (screen - uRes * 0.5 - uOffset) / uZoom + uRes * 0.5;
+    float unit = uRes.y;
+    vec4 tex = texture2D(uTex, px / uRes);
+    float ink = tex.r;
+    float halo = tex.g;
+
+    // ignite time of this pixel: fire spreads from the nearest seed, noise makes the edge ragged
+    float ignite = 10.0;
+    for (int i = 0; i < 6; i++) {
+      ignite = min(ignite, distance(px, uSeeds[i].xy) * uScale + uSeeds[i].z);
+    }
+    ignite += (fbm(px / unit * 9.0) - 0.5) * 0.07 + (noise(px / unit * 60.0) - 0.5) * 0.025;
+    float d = uBurn - ignite;                       // > 0: this pixel is already burnt in
+
+    float lit = smoothstep(0.0, 0.012, d);
+    float edge = smoothstep(-0.004, 0.0, d) * (1.0 - smoothstep(0.0, 0.018, d));
+    float preheat = smoothstep(-0.04, 0.0, d) * (1.0 - lit) * smoothstep(0.85, 1.0, uRoots);
+    float flicker = 0.9 + 0.1 * noise(vec2(uTime * 7.0, px.y / unit * 25.0));
+
+    vec3 gold = vec3(1.0, 0.70, 0.30);
+    vec3 ember = vec3(1.0, 0.33, 0.05);
+    vec3 hot = vec3(1.0, 0.93, 0.75);
+    // freshly burnt parts are orange and cool down to gold
+    vec3 letter = mix(ember, gold, smoothstep(0.015, 0.12, d)) * (0.7 + 0.4 * uGlow) * flicker;
+
+    // sun: soft core plus slowly turning rays (noise sampled on a circle has no seam)
+    vec2 q = (screen - uCenter) / unit;
+    float r = length(q);
+    vec2 dir = q / max(r, 1e-4);
+    float rays = smoothstep(0.35, 0.85, fbm(dir * 3.0 + vec2(uTime * 0.05, -uTime * 0.03)));
+    float core = exp(-r * r * 10.0);
+    float corona = exp(-r * 3.5) * (0.35 + rays * smoothstep(0.03, 0.25, r));
+
+    vec3 col = uSun * (vec3(1.0, 0.50, 0.16) * core * 0.32 + vec3(0.85, 0.28, 0.06) * corona * 0.22);
+    vec3 text = ink * (lit * letter + edge * hot * 1.1 + preheat * ember * 0.35);
+    text += halo * gold * (0.1 + 0.25 * uGlow) * smoothstep(-0.02, 0.15, d);
+    col += text * uAlpha;
+
+    col = 1.0 - exp(-col * 1.2);                    // soft highlight roll-off
+    gl_FragColor = vec4(col, 1.0);
+  }
+</script>
+<script>
+'use strict';
+
+const FONT = '"Marck Script", cursive';
+const DPR = Math.min(window.devicePixelRatio || 1, 2);   // 2x is sharp enough and keeps the GPU calm
+
+// One word at a time fills the screen (move = drift direction), the last part is the whole message.
+// Their timing comes from SYNC.parts, made by tools/analyze.py.
+const PARTS = [
+  { lines: ['Ты'], move: 1, rootsPerSeed: 3 },
+  { lines: ['моё'], move: -1, rootsPerSeed: 2 },
+  { lines: ['солнышко,'], move: 1, rootsPerSeed: 2 },
+  { lines: ['Ясенька'], move: -1, rootsPerSeed: 2 },
+  { lines: ['Ты моё', 'солнышко,', 'Ясенька'], sizes: [1, 1, 1.22], final: true, rootsPerSeed: 1 },
+];
+const MAX_SEEDS = 6;   // must match uSeeds[6] in the shader
+
+// ?t=30 freezes the scene at 30 s of the song (no audio) - handy to check any moment.
+const params = new URLSearchParams(location.search);
+const FORCED_T = params.has('t') ? Number(params.get('t')) : null;
+
+const glCanvas = document.getElementById('gl');
+const fxCanvas = document.getElementById('fx');
+const fx = fxCanvas.getContext('2d');
+const audio = document.getElementById('song');
+const intro = document.getElementById('intro');
+
+let gl = null;
+let u = {};                // uniform locations
+let scene = null;          // everything that depends on the screen size
+let shownPart = -1;        // part whose texture/seeds are on the GPU now
+let particles = [];
+let started = false;
+let fallbackStart = null;  // used only if the song refuses to play
+let nextOnset = 0;
+let lastFrame = 0;
+let lastBurn = 0;
+let sparkBudget = 0;       // fractional sparks carried over between frames
+
+// ---------- helpers ----------
+
+const clamp01 = x => Math.min(1, Math.max(0, x));
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+const easeIn = x => x * x * x;
+const smooth01 = x => { const k = clamp01(x); return k * k * (3 - 2 * k); };
+
+function mulberry32(seed) {   // small seeded random: same roots after every rebuild
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function sampleCurve(curve, t) {   // linear interpolation in a 0..255 curve
+  const x = t * SYNC.fps;
+  const i = Math.floor(x);
+  if (i <= 0) return curve[0] / 255;
+  if (i >= curve.length - 1) return curve[curve.length - 1] / 255;
+  const f = x - i;
+  return (curve[i] * (1 - f) + curve[i + 1] * f) / 255;
+}
+
+function songTime() {
+  if (FORCED_T !== null) return FORCED_T;
+  if (fallbackStart !== null) return (performance.now() - fallbackStart) / 1000;
+  return audio.currentTime;
+}
+
+function activePart(t) {
+  let index = 0;
+  SYNC.parts.forEach(([show], i) => { if (show <= t) index = i; });
+  return index;
+}
+
+// ---------- text layout + textures ----------
+
+function layoutPart(part, W, H) {
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `100px ${FONT}`;
+  const widthAt1px = text => ctx.measureText(text).width / 100;
+
+  if (!part.final) {   // one word, as big as the screen allows
+    const text = part.lines[0];
+    const size = Math.min((W * 0.8) / widthAt1px(text), H * 0.3);
+    return [{ text, size, cx: W / 2, baseline: H / 2 + size * 0.25 }];
+  }
+
+  const lineHeight = 1.4;
+  let byWidth = Infinity;
+  part.lines.forEach((text, i) => {
+    byWidth = Math.min(byWidth, (W * 0.88) / (widthAt1px(text) * part.sizes[i]));
+  });
+  const byHeight = (H * 0.6) / part.sizes.reduce((sum, s) => sum + s * lineHeight, 0);
+  const base = Math.min(byWidth, byHeight);
+  const total = part.sizes.reduce((sum, s) => sum + s * base * lineHeight, 0);
+  let y = H / 2 - total / 2;
+  return part.lines.map((text, i) => {
+    const size = base * part.sizes[i];
+    y += size * lineHeight;
+    return { text, size, cx: W / 2, baseline: y - size * lineHeight * 0.32 };
+  });
+}
+
+function buildTextCanvas(W, H, lines) {
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';   // red and green channels add up independently
+  ctx.textAlign = 'center';
+
+  // green: soft halo. The text is drawn off-screen and only its shadow lands in view.
+  for (const line of lines) {
+    ctx.font = `${line.size}px ${FONT}`;
+    ctx.shadowColor = 'rgb(0, 255, 0)';
+    ctx.shadowBlur = line.size * 0.18;
+    ctx.shadowOffsetX = W * 2;
+    ctx.fillStyle = '#fff';
+    ctx.fillText(line.text, line.cx - W * 2, line.baseline);
+  }
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+
+  // red: the letters themselves, slightly thickened so the fire has room to show
+  ctx.fillStyle = 'rgb(255, 0, 0)';
+  ctx.strokeStyle = 'rgb(255, 0, 0)';
+  ctx.lineJoin = 'round';
+  for (const line of lines) {
+    ctx.font = `${line.size}px ${FONT}`;
+    ctx.lineWidth = line.size * 0.03;
+    ctx.fillText(line.text, line.cx, line.baseline);
+    ctx.strokeText(line.text, line.cx, line.baseline);
+  }
+  return c;
+}
+
+function letterPoints(textCanvas) {   // a grid sample of all letter pixels
+  const { width: W, height: H } = textCanvas;
+  const data = textCanvas.getContext('2d').getImageData(0, 0, W, H).data;
+  const step = Math.max(2, Math.round(2 * DPR));
+  const points = [];
+  for (let y = 0; y < H; y += step) {
+    for (let x = 0; x < W; x += step) {
+      if (data[(y * W + x) * 4] > 128) points.push({ x, y, f: 0 });
+    }
+  }
+  return points;
+}
+
+function boxOf(points) {
+  const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, left: null, right: null, top: null, bottom: null };
+  for (const p of points) {
+    if (p.x < box.x0) { box.x0 = p.x; box.left = p; }
+    if (p.x > box.x1) { box.x1 = p.x; box.right = p; }
+    if (p.y < box.y0) { box.y0 = p.y; box.top = p; }
+    if (p.y > box.y1) { box.y1 = p.y; box.bottom = p; }
+  }
+  return box;
+}
+
+// Where the fire starts: the outermost pixels of the letters, so the roots can reach them from outside.
+// nx/ny point away from the letters - the root comes in from that side.
+function makeSeeds(part, lines, points) {
+  if (part.final) {
+    const seeds = [];
+    const boxes = lines.map(line => {
+      const band = points.filter(p => p.y > line.baseline - line.size && p.y < line.baseline + line.size * 0.45);
+      return boxOf(band);
+    });
+    for (const box of boxes) {
+      seeds.push({ x: box.left.x, y: box.left.y, nx: -1, ny: 0, delay: 0 });
+      seeds.push({ x: box.right.x, y: box.right.y, nx: 1, ny: 0, delay: 0 });
+    }
+    return { seeds, boxes };
+  }
+  const box = boxOf(points);
+  const seeds = [
+    { x: box.left.x, y: box.left.y, nx: -1, ny: 0, delay: 0 },
+    { x: box.right.x, y: box.right.y, nx: 1, ny: 0, delay: 0.08 },
+  ];
+  if (part.lines[0].length >= 5) {   // long words also catch fire from above and below
+    seeds.push({ x: box.top.x, y: box.top.y, nx: 0, ny: -1, delay: 0.2 });
+    seeds.push({ x: box.bottom.x, y: box.bottom.y, nx: 0, ny: 1, delay: 0.3 });
+  }
+  return { seeds, boxes: [box] };
+}
+
+// Ignite time of every letter point; the scale makes the very last pixel catch fire at 0.92.
+function fireScale(points, seeds) {
+  const igniteAt = (p, k) => {
+    let best = Infinity;
+    for (const s of seeds) best = Math.min(best, Math.hypot(p.x - s.x, p.y - s.y) * k + s.delay);
+    return best;
+  };
+  let lo = 1e-7, hi = 1e-1;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    let latest = 0;
+    for (const p of points) latest = Math.max(latest, igniteAt(p, mid));
+    if (latest > 0.92) hi = mid; else lo = mid;
+  }
+  for (const p of points) p.f = igniteAt(p, lo);
+  points.sort((a, b) => a.f - b.f);
+  return lo;
+}
+
+// ---------- roots ----------
+
+function withLengths(pts) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  }
+  return { pts, cum, total: cum[cum.length - 1] };
+}
+
+function insideBox(x, y, box, pad) {
+  return x > box.x0 - pad && x < box.x1 + pad && y > box.y0 - pad && y < box.y1 + pad;
+}
+
+// A push away from the letter boxes when a root gets close to them.
+function pushAway(x, y, boxes, pad) {
+  const band = 45 * DPR;
+  let px = 0, py = 0;
+  for (const b of boxes) {
+    const x0 = b.x0 - pad, y0 = b.y0 - pad, x1 = b.x1 + pad, y1 = b.y1 + pad;
+    const cx = Math.min(Math.max(x, x0), x1);
+    const cy = Math.min(Math.max(y, y0), y1);
+    const dx = x - cx, dy = y - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist === 0) {   // inside: leave through the nearest side
+      const sides = [[x - x0, -1, 0], [x1 - x, 1, 0], [y - y0, 0, -1], [y1 - y, 0, 1]];
+      sides.sort((a, c) => a[0] - c[0]);
+      px += sides[0][1] * 2;
+      py += sides[0][2] * 2;
+    } else if (dist < band) {
+      const k = 1.5 * (1 - dist / band);
+      px += dx / dist * k;
+      py += dy / dist * k;
+    }
+  }
+  return [px, py];
+}
+
+// Starting points off-screen (the camera drift never shows where a root begins),
+// spread over different sides so several roots converge on one letter end.
+function rootStarts(rand, seed, W, H, count) {
+  const off = H * 0.08;
+  const top = () => [seed.x + (rand() - 0.5) * W * 0.6, -off];
+  const bottom = () => [seed.x + (rand() - 0.5) * W * 0.6, H + off];
+  let options;
+  if (seed.ny < 0) {
+    options = [top, top, top];
+  } else if (seed.ny > 0) {
+    options = [bottom, bottom, bottom];
+  } else {
+    const nearX = () => (seed.nx < 0 ? rand() * W * 0.3 : W - rand() * W * 0.3);
+    const alongTop = () => [nearX(), -off];
+    const alongBottom = () => [nearX(), H + off];
+    const side = () => [seed.nx < 0 ? -W * 0.25 : W * 1.25, seed.y + (rand() < 0.5 ? -1 : 1) * H * (0.25 + rand() * 0.15)];
+    options = rand() < 0.5 ? [alongTop, alongBottom, side] : [alongBottom, alongTop, side];
+  }
+  return options.slice(0, count).map(make => make());
+}
+
+// Meanders to a point just outside the letters, then goes straight into the seed from outside.
+function growRoot(rand, start, seed, boxes, pad) {
+  const approachLen = pad * 2.5;
+  const approach = [seed.x + seed.nx * approachLen, seed.y + seed.ny * approachLen];
+  const target = [seed.x, seed.y];
+  const pts = [start];
+  let [x, y] = start;
+  let goal = approach;
+  let heading = Math.atan2(approach[1] - y, approach[0] - x) + (rand() - 0.5) * 0.8;
+  let turn = 0;
+  const step = 5 * DPR;
+  for (let i = 0; i < 4000; i++) {
+    const dx = goal[0] - x;
+    const dy = goal[1] - y;
+    const dist = Math.hypot(dx, dy);
+    if (goal === approach && dist < step * 3) { goal = target; continue; }
+    if (goal === target && dist < step * 1.5) break;
+    let wantX = dx / dist;
+    let wantY = dy / dist;
+    let steer;
+    if (goal === approach) {
+      const [ax, ay] = pushAway(x, y, boxes, pad);
+      wantX += ax;
+      wantY += ay;
+      steer = (dist < 60 * DPR ? 0.25 : 0.06) + 0.5 * Math.hypot(ax, ay);
+      turn = turn * 0.88 + (rand() - 0.5) * 0.14;
+    } else {
+      steer = 0.35;      // final approach: calm and straight into the letter
+      turn = 0;
+    }
+    let diff = Math.atan2(wantY, wantX) - heading;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));      // wrap to -PI..PI
+    heading += turn + diff * Math.min(steer, 0.6);
+    x += Math.cos(heading) * step;
+    y += Math.sin(heading) * step;
+    pts.push([x, y]);
+  }
+  pts.push(target);
+  return withLengths(pts);
+}
+
+// A tendril that leaves the root and winds into a tight spiral.
+function growCurl(rand, origin, heading, side) {
+  const pts = [origin];
+  let [x, y] = origin;
+  let h = heading + side * (0.5 + rand() * 0.5);
+  let radius = (35 + rand() * 35) * DPR;
+  const step = 2.5 * DPR;
+  while (radius > 2.5 * DPR) {
+    h += side * step / radius;
+    radius *= 0.94;
+    x += Math.cos(h) * step;
+    y += Math.sin(h) * step;
+    pts.push([x, y]);
+  }
+  return withLengths(pts);
+}
+
+function buildRoots(rand, seeds, boxes, W, H, perSeed) {
+  const pad = Math.min(W, H) * 0.035;
+  const roots = [];
+  const starts = seeds.flatMap(seed => rootStarts(rand, seed, W, H, perSeed).map(start => [seed, start]));
+  for (const [seed, start] of starts) {
+    const main = growRoot(rand, start, seed, boxes, pad);
+    main.from = 0;
+    main.span = 1;
+    main.width = 1.5;
+    roots.push(main);
+
+    // curls only where they stay on screen and do not touch the letters
+    const wanted = 2 + Math.floor(rand() * 2);
+    let made = 0;
+    for (let attempt = 0; attempt < 14 && made < wanted; attempt++) {
+      const at = 0.1 + rand() * 0.6;
+      const idx = Math.floor(at * (main.pts.length - 2));
+      const [x0, y0] = main.pts[idx];
+      const [x1, y1] = main.pts[idx + 1];
+      if (x0 < 0 || x0 > W || y0 < 0 || y0 > H) continue;
+      for (const side of rand() < 0.5 ? [1, -1] : [-1, 1]) {
+        const curl = growCurl(rand, [x0, y0], Math.atan2(y1 - y0, x1 - x0), side);
+        const clear = curl.pts.every(([x, y]) =>
+          x > 0 && x < W && y > 0 && y < H && boxes.every(b => !insideBox(x, y, b, pad * 0.5)));
+        if (!clear) continue;
+        curl.from = at;          // starts when the main root gets here
+        curl.span = 0.3;
+        curl.width = 1.1;
+        roots.push(curl);
+        made++;
+        break;
+      }
+    }
+  }
+  return roots;
+}
+
+function tracePartial(root, length) {
+  const { pts, cum } = root;
+  fx.beginPath();
+  fx.moveTo(pts[0][0], pts[0][1]);
+  let tip = pts[0];
+  for (let i = 1; i < pts.length; i++) {
+    if (cum[i] <= length) {
+      fx.lineTo(pts[i][0], pts[i][1]);
+      tip = pts[i];
+    } else {
+      const f = (length - cum[i - 1]) / (cum[i] - cum[i - 1]);
+      tip = [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f];
+      fx.lineTo(tip[0], tip[1]);
+      break;
+    }
+  }
+  return tip;
+}
+
+function drawRoots(roots, rootsProgress, glow) {
+  fx.lineCap = 'round';
+  fx.lineJoin = 'round';
+  fx.globalCompositeOperation = 'lighter';
+  for (const root of roots) {
+    const local = clamp01((rootsProgress - root.from) / root.span);
+    if (local <= 0) continue;
+    const length = root.total * (1 - Math.pow(1 - local, 1.6));
+    const growing = local < 1;
+    const warmth = growing ? 1 : 0.55 + 0.35 * glow;
+
+    tracePartial(root, length);
+    fx.strokeStyle = `rgba(255, 80, 20, ${0.07 * warmth})`;
+    fx.lineWidth = root.width * 6 * DPR;
+    fx.stroke();
+    const tip = tracePartial(root, length);
+    fx.strokeStyle = `rgba(170, 45, 12, ${0.85 * warmth})`;
+    fx.lineWidth = root.width * DPR;
+    fx.stroke();
+
+    if (growing) {   // a burning tip, like a fuse
+      const g = fx.createRadialGradient(tip[0], tip[1], 0, tip[0], tip[1], 9 * DPR);
+      g.addColorStop(0, 'rgba(255, 240, 200, 0.95)');
+      g.addColorStop(0.3, 'rgba(255, 150, 50, 0.6)');
+      g.addColorStop(1, 'rgba(255, 60, 10, 0)');
+      fx.fillStyle = g;
+      fx.fillRect(tip[0] - 9 * DPR, tip[1] - 9 * DPR, 18 * DPR, 18 * DPR);
+    }
+  }
+  fx.globalCompositeOperation = 'source-over';
+}
+
+// ---------- camera ----------
+
+// Each word slides in from one side, drifts while it burns and floats away; the finale settles in.
+function partView(i, t) {
+  const [, start, end] = SYNC.parts[i];
+  const part = PARTS[i];
+  if (part.final) {
+    return {
+      zoom: 1.08 - 0.08 * easeOut(clamp01((t - start) / 2.5)),
+      ox: 0, oy: 0,
+      alpha: smooth01((t - start) / 0.5),
+    };
+  }
+  const progress = clamp01((t - start) / (end - start));
+  const enter = i === 0 ? 1 : easeOut(clamp01((t - start) / 1.4));
+  const exit = easeIn(clamp01((t - (end - 0.8)) / 0.8));
+  const m = part.move;
+  return {
+    zoom: 1 + 0.06 * progress + 0.06 * exit,
+    ox: scene.W * m * (-0.18 * (1 - enter) + 0.05 * (2 * progress - 1) + 0.12 * exit),
+    oy: 0,
+    alpha: (i === 0 ? 1 : smooth01((t - start) / 0.7)) * (1 - exit),
+  };
+}
+
+function toScreen(view, x, y) {
+  return [
+    (x - scene.W / 2) * view.zoom + scene.W / 2 + view.ox,
+    (y - scene.H / 2) * view.zoom + scene.H / 2 + view.oy,
+  ];
+}
+
+// ---------- sparks ----------
+
+function spawnSparks(part, view, count, burn, spread) {
+  const pts = part.points;
+  if (!pts.length) return;
+  // binary search the points that are on the burning front right now
+  let lo = 0, hi = pts.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m].f < burn - spread) lo = m + 1; else hi = m; }
+  let end = lo;
+  while (end < pts.length && pts[end].f <= burn) end++;
+  if (end === lo) return;
+  for (let i = 0; i < count; i++) {
+    const p = pts[lo + Math.floor(Math.random() * (end - lo))];
+    const [x, y] = toScreen(view, p.x, p.y);
+    const life = 0.5 + Math.random() * 0.9;
+    particles.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 60 * DPR,
+      vy: -(20 + Math.random() * 80) * DPR,
+      life, maxLife: life,
+      size: (0.5 + Math.random() * 0.9) * DPR,
+    });
+  }
+}
+
+function spawnEmbers(part, view, count) {   // calm embers rising from the finished text
+  for (let i = 0; i < count; i++) {
+    const p = part.points[Math.floor(Math.random() * part.points.length)];
+    const [x, y] = toScreen(view, p.x, p.y);
+    const life = 1.5 + Math.random() * 2;
+    particles.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 15 * DPR,
+      vy: -(10 + Math.random() * 25) * DPR,
+      life, maxLife: life,
+      size: (0.5 + Math.random()) * DPR,
+    });
+  }
+}
+
+function drawParticles(dt) {
+  fx.globalCompositeOperation = 'lighter';
+  const alive = [];
+  for (const p of particles) {
+    p.life -= dt;
+    if (p.life <= 0) continue;
+    p.vy -= 25 * DPR * dt;          // hot air pulls them up
+    p.vx *= 1 - 1.5 * dt;
+    p.x += p.vx * dt + (Math.random() - 0.5) * DPR;
+    p.y += p.vy * dt;
+    const k = p.life / p.maxLife;    // 1 -> 0
+    fx.fillStyle = `rgba(255, ${Math.round(80 + 160 * k)}, ${Math.round(30 + 150 * k * k)}, ${0.75 * k})`;
+    fx.beginPath();
+    fx.arc(p.x, p.y, p.size * (0.5 + k), 0, Math.PI * 2);
+    fx.fill();
+    alive.push(p);
+  }
+  particles = alive;
+  fx.globalCompositeOperation = 'source-over';
+}
+
+// ---------- WebGL ----------
+
+function initGL() {
+  gl = glCanvas.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false });
+  if (!gl) throw new Error('WebGL is not available');
+
+  const vertexSrc = 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }';
+  const fragmentSrc = document.getElementById('frag').textContent;
+  const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, vertexSrc));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragmentSrc));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+
+  // one big triangle that covers the whole screen
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(program, 'a');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  for (const name of ['uTex', 'uRes', 'uTime', 'uRoots', 'uBurn', 'uGlow', 'uSun', 'uAlpha',
+                      'uZoom', 'uOffset', 'uScale', 'uCenter', 'uSeeds']) {
+    u[name] = gl.getUniformLocation(program, name);
+  }
+  gl.uniform1i(u.uTex, 0);
+}
+
+function makeTexture(canvas) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  return tex;
+}
+
+function showPart(i) {   // put this part's letters and fire seeds on the GPU
+  const part = scene.parts[i];
+  gl.bindTexture(gl.TEXTURE_2D, part.texture);
+  gl.uniform1f(u.uScale, part.scale);
+  const flat = [];
+  for (let k = 0; k < MAX_SEEDS; k++) {
+    const s = part.seeds[k];
+    if (s) flat.push(s.x, s.y, s.delay);
+    else flat.push(-1e5, -1e5, 10);      // unused slot: so far away it never wins
+  }
+  gl.uniform3fv(u.uSeeds, flat);
+  shownPart = i;
+}
+
+// ---------- build / resize ----------
+
+function buildScene() {
+  const W = Math.round(window.innerWidth * DPR);
+  const H = Math.round(window.innerHeight * DPR);
+  glCanvas.width = fxCanvas.width = W;
+  glCanvas.height = fxCanvas.height = H;
+  gl.viewport(0, 0, W, H);
+  gl.uniform2f(u.uRes, W, H);
+
+  if (scene) scene.parts.forEach(p => gl.deleteTexture(p.texture));
+  const rand = mulberry32(7);
+  const parts = PARTS.map(part => {
+    const lines = layoutPart(part, W, H);
+    const textCanvas = buildTextCanvas(W, H, lines);
+    const points = letterPoints(textCanvas);
+    const { seeds, boxes } = makeSeeds(part, lines, points);
+    const scale = fireScale(points, seeds);
+    const all = boxOf(points);
+    const texture = makeTexture(textCanvas);
+    textCanvas.width = textCanvas.height = 0;   // Safari keeps canvas memory until it is shrunk
+    return {
+      texture,
+      seeds, scale, points,
+      roots: buildRoots(rand, seeds, boxes, W, H, part.rootsPerSeed),
+      center: [(all.x0 + all.x1) / 2, (all.y0 + all.y1) / 2],
+    };
+  });
+  scene = { W, H, parts };
+  shownPart = -1;
+  particles = [];
+}
+
+// ---------- main loop ----------
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000);
+  lastFrame = now;
+  const t = songTime();
+
+  const i = activePart(t);
+  if (i !== shownPart) showPart(i);
+  const part = scene.parts[i];
+  const view = partView(i, t);
+
+  const roots = sampleCurve(SYNC.roots, t);
+  const burn = sampleCurve(SYNC.burn, t);
+  const cooled = burn + Math.max(0, t - SYNC.parts[i][3]) * 0.15;   // finished words cool to gold
+  let glow = sampleCurve(SYNC.glow, t);
+  const sun = sampleCurve(SYNC.sun, t);
+  // after the last word has burnt in, the text calmly breathes while the reverb rings out
+  const finalBurnEnd = SYNC.parts[SYNC.parts.length - 1][3];
+  const settle = smooth01((t - finalBurnEnd) / 1.5);
+  glow = glow * (1 - settle) + (0.5 + 0.15 * Math.sin(now / 700)) * settle;
+
+  const [sunX, sunY] = toScreen(view, part.center[0], part.center[1]);
+  gl.uniform1f(u.uTime, now / 1000);
+  gl.uniform1f(u.uRoots, roots);
+  gl.uniform1f(u.uBurn, cooled);
+  gl.uniform1f(u.uGlow, glow);
+  gl.uniform1f(u.uSun, sun);
+  gl.uniform1f(u.uAlpha, view.alpha);
+  gl.uniform1f(u.uZoom, view.zoom);
+  gl.uniform2f(u.uOffset, view.ox, view.oy);
+  gl.uniform2f(u.uCenter, sunX, sunY);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // sparks: more when the fire moves faster, a burst on every new sung line
+  const burning = burn > 0 && burn < 1;
+  const speed = Math.max(0, burn - lastBurn) / Math.max(dt, 1e-3);
+  lastBurn = burn;
+  sparkBudget += (Math.min(speed * 300, 80) + glow * 12) * dt;   // capped: short words burn fast
+  if (burning && sparkBudget >= 1) spawnSparks(part, view, Math.floor(sparkBudget), burn, 0.03);
+  sparkBudget -= Math.floor(sparkBudget);
+  while (nextOnset < SYNC.onsets.length && SYNC.onsets[nextOnset] <= t) {
+    if (burning && t - SYNC.onsets[nextOnset] < 0.3) spawnSparks(part, view, 14, burn, 0.06);
+    nextOnset++;
+  }
+  if (settle > 0.5 && Math.random() < dt * 6) spawnEmbers(part, view, 1);
+
+  fx.setTransform(1, 0, 0, 1, 0, 0);
+  fx.clearRect(0, 0, scene.W, scene.H);
+  // roots live in the part's own layout, so they move together with the word
+  fx.globalAlpha = view.alpha;
+  fx.setTransform(view.zoom, 0, 0, view.zoom,
+    scene.W / 2 * (1 - view.zoom) + view.ox, scene.H / 2 * (1 - view.zoom) + view.oy);
+  drawRoots(part.roots, roots, glow);
+  fx.setTransform(1, 0, 0, 1, 0, 0);
+  fx.globalAlpha = 1;
+  drawParticles(dt);
+
+  requestAnimationFrame(frame);
+}
+
+async function start() {
+  if (started) return;
+  started = true;
+  intro.classList.add('hidden');
+  if (FORCED_T !== null) {
+    intro.style.display = 'none';
+  } else {
+    // iOS only lets sound start inside the tap handler, so call play() right away
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    audio.play().catch(err => {
+      console.warn('Song could not play, running the animation on its own clock:', err);
+      fallbackStart = performance.now();
+    });
+  }
+  await ready;
+  requestAnimationFrame(frame);
+}
+
+const ready = document.fonts.load(`100px ${FONT}`, PARTS.map(p => p.lines.join('')).join('')).then(() => {
+  initGL();
+  buildScene();
+});
+ready.catch(err => console.error('Scene setup failed:', err));
+
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (gl) buildScene(); }, 200);
+});
+
+intro.addEventListener('click', start);
+if (FORCED_T !== null) start();
+</script>
+</body>
+</html>
