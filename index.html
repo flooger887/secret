@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b0b1e">
+<title>Секрет 💌</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Marck+Script&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --w: min(84vw, 340px);          /* envelope width */
+    --h: calc(var(--w) * 0.64);     /* envelope height */
+    --bg-1: #6d2142;
+    --bg-2: #3a0f27;
+    --bg-3: #1c0714;
+    --env-back: #d4958c;
+    --env-side: #f4cdc5;
+    --env-bottom: #f8d9d2;
+    --flap-inner: #e3a69c;
+    --ink: #8e1f33;
+    --heart: #e0354f;
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  html, body { height: 100%; }
+
+  body {
+    position: fixed;                /* stops iOS rubber-band scrolling */
+    inset: 0;
+    overflow: hidden;
+    background: radial-gradient(120% 80% at 50% 35%, var(--bg-1), var(--bg-2) 55%, var(--bg-3));
+    background-color: var(--bg-3);
+    font-family: -apple-system, system-ui, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;     /* no double-tap zoom */
+  }
+
+  /* ---------- background hearts ---------- */
+  .bg { position: absolute; inset: 0; pointer-events: none; }
+
+  .bg-heart {
+    position: absolute;
+    bottom: -40px;
+    width: var(--s);
+    color: #ff8ca5;
+    opacity: 0;
+    animation: rise var(--d) linear infinite;
+  }
+
+  .bg-heart svg, .spark svg { display: block; width: 100%; height: auto; }
+
+  @keyframes rise {
+    0%   { transform: translateY(0) rotate(-12deg); opacity: 0; }
+    10%  { opacity: var(--o); }
+    85%  { opacity: var(--o); }
+    100% { transform: translateY(-110vh) rotate(14deg); opacity: 0; }
+  }
+
+  /* ---------- layout ---------- */
+  .scene {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+  }
+
+  .float { animation: float 4.5s ease-in-out infinite; }
+  @keyframes float { 50% { transform: translateY(-8px); } }
+
+  /* a small "tap me" wiggle every few seconds */
+  .wiggle { animation: wiggle 3.2s ease-in-out 1.5s infinite; }
+  .broken .wiggle { animation: none; }
+  @keyframes wiggle {
+    0%, 80%, 100% { transform: rotate(0); }
+    84% { transform: rotate(-3deg); }
+    88% { transform: rotate(3deg); }
+    92% { transform: rotate(-2deg); }
+    96% { transform: rotate(1deg); }
+  }
+
+  .stage {
+    position: relative;
+    width: var(--w);
+    height: var(--h);
+    perspective: 1100px;
+    cursor: pointer;
+    transition: transform .9s cubic-bezier(.3, .7, .3, 1);
+  }
+  /* once the letter is out, shift everything down so the whole picture is centered */
+  .letter-out .stage { transform: translateY(calc(var(--h) * 0.38)); }
+
+  /* ---------- envelope layers (z-index order matters) ---------- */
+  .back {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: 8px;
+    background: linear-gradient(to bottom, #b46b62, var(--env-back) 65%);
+    box-shadow: 0 22px 45px rgba(0, 0, 0, .42);
+  }
+
+  .letter {
+    position: absolute;
+    left: 5%;
+    top: 6%;
+    width: 90%;
+    height: 90%;
+    z-index: 3;
+    border-radius: 6px;
+    background: linear-gradient(160deg, #fffdf8, #fbeee3);
+    outline: 1px solid rgba(200, 120, 120, .28);
+    outline-offset: -9px;
+    box-shadow: 0 2px 6px rgba(80, 20, 30, .25);
+    transition: transform 1s cubic-bezier(.6, 0, .3, 1);
+  }
+  .letter-up .letter { transform: translateY(calc(var(--h) * -1)); }
+  /* letter is fully above the envelope here, so the z-index jump is invisible */
+  .letter-out .letter {
+    z-index: 8;
+    transform: translateY(calc(var(--h) * -0.75)) scale(1.15) rotate(-1.5deg);
+    box-shadow: 0 18px 40px rgba(40, 5, 15, .45);
+    transition: transform .9s cubic-bezier(.3, .7, .3, 1), box-shadow .9s;
+  }
+
+  .text {
+    position: absolute;
+    top: 20%;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: .1em .25em;            /* room for the script font's swashes */
+    white-space: nowrap;
+    word-spacing: -.12em;           /* the script font has very wide spaces */
+    font-family: 'Marck Script', cursive;
+    font-size: calc(var(--w) * 0.12);
+    color: var(--ink);
+    clip-path: inset(0 100% 0 0);
+    transition: clip-path 1.4s cubic-bezier(.5, 0, .5, 1);
+  }
+  .write .text { clip-path: inset(0 0 0 0); }
+
+  .heart-wrap {
+    position: absolute;
+    right: 10%;
+    bottom: 9%;
+    width: 22%;
+    transform: rotate(12deg);
+  }
+  .heart { display: block; width: 100%; height: auto; overflow: visible; }
+  .heart path {
+    fill: var(--heart);
+    fill-opacity: 0;
+    stroke: #cf2643;
+    stroke-width: 4;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    stroke-dasharray: 100;          /* pathLength="100" on the path makes this the full outline */
+    stroke-dashoffset: 100;
+    transition: stroke-dashoffset 1s ease-in-out, fill-opacity .5s ease .9s;
+  }
+  .heart-on .heart path { stroke-dashoffset: 0; fill-opacity: 1; }
+  .beat .heart { animation: beat 1.3s ease-in-out infinite; }
+  @keyframes beat {
+    0%, 100% { transform: scale(1); }
+    15% { transform: scale(1.18); }
+    30% { transform: scale(1); }
+    45% { transform: scale(1.1); }
+    60% { transform: scale(1); }
+  }
+
+  .pocket {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 4;
+    clip-path: inset(0 round 8px);
+  }
+  .pocket .side   { fill: var(--env-side); stroke: rgba(150, 60, 60, .18); stroke-width: .35; }
+  .pocket .bottom { fill: var(--env-bottom); stroke: rgba(150, 60, 60, .2); stroke-width: .35; }
+  .pocket .flap-shadow { transition: opacity .3s; }
+  .flap-open .pocket .flap-shadow { opacity: 0; }
+
+  .flap {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 57.8%;                  /* 37 of 64 viewBox units */
+    z-index: 5;
+    transform-origin: top center;
+    transform-style: preserve-3d;
+    transition: transform .7s cubic-bezier(.45, .05, .55, .95);
+  }
+  .flap-open .flap { transform: rotateX(180deg); }
+  .flap-behind .flap { z-index: 2; }
+
+  .face {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+  }
+  .face.front path { fill: url(#flap-grad); }
+  /* rotateY keeps the triangle's shape but turns it to face backwards */
+  .face.inner { transform: rotateY(180deg); }
+  .face.inner path { fill: var(--flap-inner); }
+
+  .label {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 72%;
+    z-index: 6;
+    text-align: center;
+    font-family: 'Marck Script', cursive;
+    font-size: calc(var(--w) * 0.095);
+    color: #a3283d;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, .6);
+  }
+
+  .seal {
+    position: absolute;
+    left: 50%;
+    top: 57.8%;
+    z-index: 7;
+    width: calc(var(--h) * 0.32);
+    height: calc(var(--h) * 0.32);
+    transform: translate(-50%, -58%);
+    filter: drop-shadow(0 3px 3px rgba(60, 0, 10, .45));
+  }
+  .half {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transition: transform .55s cubic-bezier(.5, 0, .8, .6), opacity .55s;
+  }
+  .half.l { clip-path: polygon(0 0, 53% 0, 47% 22%, 56% 41%, 46% 60%, 54% 79%, 49% 100%, 0 100%); }
+  .half.r { clip-path: polygon(53% 0, 100% 0, 100% 100%, 49% 100%, 54% 79%, 46% 60%, 56% 41%, 47% 22%); }
+  .broken .half.l { transform: translate(-35%, 55%) rotate(-40deg); opacity: 0; }
+  .broken .half.r { transform: translate(35%, 65%) rotate(32deg); opacity: 0; }
+
+  .hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(env(safe-area-inset-bottom) + 13%);
+    text-align: center;
+    color: rgba(255, 215, 222, .85);
+    font-size: 15px;
+    letter-spacing: .04em;
+    transition: opacity .4s;
+  }
+  .hint span { display: inline-block; animation: pulse 2.2s ease-in-out infinite; }
+  .broken .hint { opacity: 0; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* ---------- burst of small hearts ---------- */
+  .spark {
+    position: fixed;
+    z-index: 20;
+    width: 16px;
+    margin: -8px 0 0 -8px;          /* center on the given point */
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<!-- shared SVG pieces, referenced by id below -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="flap-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7d3cb"/>
+      <stop offset="1" stop-color="#eab0a6"/>
+    </linearGradient>
+    <radialGradient id="wax" gradientUnits="userSpaceOnUse" cx="38" cy="32" r="64">
+      <stop offset="0" stop-color="#e8405b"/>
+      <stop offset=".5" stop-color="#b3132e"/>
+      <stop offset="1" stop-color="#6a0517"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="160%">
+      <feGaussianBlur stdDeviation="1.2"/>
+    </filter>
+    <g id="seal-art">
+      <circle cx="50" cy="50" r="40" fill="url(#wax)"/>
+      <circle cx="50" cy="11" r="8" fill="url(#wax)"/>
+      <circle cx="75.1" cy="20.1" r="7" fill="url(#wax)"/>
+      <circle cx="88.1" cy="41.9" r="8.5" fill="url(#wax)"/>
+      <circle cx="85.3" cy="66.5" r="7.5" fill="url(#wax)"/>
+      <circle cx="68.3" cy="84.4" r="8" fill="url(#wax)"/>
+      <circle cx="43.2" cy="88.4" r="7" fill="url(#wax)"/>
+      <circle cx="20.1" cy="75.1" r="8.5" fill="url(#wax)"/>
+      <circle cx="11" cy="51.4" r="7.5" fill="url(#wax)"/>
+      <circle cx="19.3" cy="26" r="8" fill="url(#wax)"/>
+      <circle cx="50" cy="50" r="29" fill="none" stroke="#760a1c" stroke-width="2.5" opacity=".6"/>
+      <circle cx="50.8" cy="51.2" r="29" fill="none" stroke="#ff9aab" stroke-width="1.1" opacity=".35"/>
+      <path transform="translate(34.3 36.2) scale(.33)" fill="#ff9aab" opacity=".45"
+            d="M50 84 C22 64 4 47 4 28 C4 14 15 4 28 4 C38 4 46 10 50 19 C54 10 62 4 72 4 C85 4 96 14 96 28 C96 47 78 64 50 84 Z"/>
+      <path transform="translate(33.5 35.2) scale(.33)" fill="#850b20"
+            d="M50 84 C22 64 4 47 4 28 C4 14 15 4 28 4 C38 4 46 10 50 19 C54 10 62 4 72 4 C85 4 96 14 96 28 C96 47 78 64 50 84 Z"/>
+      <ellipse cx="35" cy="28" rx="11" ry="5.5" fill="#fff" opacity=".2" transform="rotate(-32 35 28)"/>
+    </g>
+  </defs>
+</svg>
+
+<div class="bg" id="bg"></div>
+
+<main class="scene" id="scene">
+  <div class="float">
+    <div class="wiggle">
+      <div class="stage" id="stage" role="button" aria-label="Открыть конверт">
+        <div class="back"></div>
+
+        <div class="letter">
+          <p class="text">Я тебя люблю</p>
+          <div class="heart-wrap">
+            <svg class="heart" viewBox="0 0 100 90">
+              <path pathLength="100" d="M50 84 C22 64 4 47 4 28 C4 14 15 4 28 4 C38 4 46 10 50 19 C54 10 62 4 72 4 C85 4 96 14 96 28 C96 47 78 64 50 84 Z"/>
+            </svg>
+          </div>
+        </div>
+
+        <svg class="pocket" viewBox="0 0 100 64" preserveAspectRatio="none">
+          <path class="side" d="M0 0 L52 35 L0 64 Z"/>
+          <path class="side" d="M100 0 L48 35 L100 64 Z"/>
+          <path class="bottom" d="M0 64 L43 38 Q50 33.5 57 38 L100 64 Z"/>
+          <path class="flap-shadow" d="M0 0 H100 L50 40 Z" fill="#5a1a22" opacity=".28" filter="url(#soft)"/>
+        </svg>
+
+        <div class="flap">
+          <svg class="face front" viewBox="0 0 100 37" preserveAspectRatio="none">
+            <path d="M2 0 H98 Q100 0 98.4 1.3 L55.5 33.6 Q50 37.6 44.5 33.6 L1.6 1.3 Q0 0 2 0 Z"/>
+          </svg>
+          <svg class="face inner" viewBox="0 0 100 37" preserveAspectRatio="none">
+            <path d="M2 0 H98 Q100 0 98.4 1.3 L55.5 33.6 Q50 37.6 44.5 33.6 L1.6 1.3 Q0 0 2 0 Z"/>
+          </svg>
+        </div>
+
+        <div class="label">Секрет</div>
+
+        <div class="seal">
+          <svg class="half l" viewBox="0 0 100 100"><use href="#seal-art"/></svg>
+          <svg class="half r" viewBox="0 0 100 100"><use href="#seal-art"/></svg>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="hint"><span>нажми на конверт</span></p>
+</main>
+
+<script>
+  const HEART_D = 'M50 84 C22 64 4 47 4 28 C4 14 15 4 28 4 C38 4 46 10 50 19 C54 10 62 4 72 4 C85 4 96 14 96 28 C96 47 78 64 50 84 Z';
+  const HEART_SVG = `<svg viewBox="0 0 100 90"><path fill="currentColor" d="${HEART_D}"/></svg>`;
+  const SPARK_COLORS = ['#ff4d6d', '#ff8fa3', '#ffb3c1', '#e0354f', '#fff0f3'];
+
+  const scene = document.getElementById('scene');
+  const stage = document.getElementById('stage');
+  const heartWrap = document.querySelector('.heart-wrap');
+
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const rand = (min, max) => min + Math.random() * (max - min);
+
+  function spawnBackgroundHearts() {
+    const bg = document.getElementById('bg');
+    for (let i = 0; i < 14; i++) {
+      const el = document.createElement('div');
+      el.className = 'bg-heart';
+      el.innerHTML = HEART_SVG;
+      el.style.left = rand(0, 100) + '%';
+      el.style.setProperty('--s', rand(10, 28) + 'px');
+      el.style.setProperty('--d', rand(10, 20) + 's');
+      el.style.setProperty('--o', rand(0.12, 0.35).toFixed(2));
+      el.style.animationDelay = -rand(0, 20) + 's';   // negative delay: start mid-flight
+      bg.append(el);
+    }
+  }
+
+  function burstHearts() {
+    const box = heartWrap.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    for (let i = 0; i < 18; i++) {
+      const el = document.createElement('div');
+      el.className = 'spark';
+      el.innerHTML = HEART_SVG;
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+      el.style.color = SPARK_COLORS[i % SPARK_COLORS.length];
+      document.body.append(el);
+
+      const angle = rand(0, Math.PI * 2);
+      const dist = rand(60, 160);
+      const dx = Math.cos(angle) * dist;
+      const dy = Math.sin(angle) * dist - 50;   // drift upwards a bit
+      const anim = el.animate([
+        { transform: 'translate(0, 0) scale(.3)', opacity: 1 },
+        { transform: `translate(${dx}px, ${dy}px) scale(${rand(0.6, 1.3)}) rotate(${rand(-40, 40)}deg)`, opacity: 0 }
+      ], { duration: rand(1100, 1800), easing: 'cubic-bezier(.2, .7, .3, 1)' });
+      anim.onfinish = () => el.remove();
+    }
+  }
+
+  // Each step only adds a class; the CSS transitions above do the actual motion.
+  async function openEnvelope() {
+    scene.classList.add('broken');        // seal cracks, hint fades
+    await wait(300);
+    scene.classList.add('flap-open');     // flap swings up
+    await wait(350);
+    scene.classList.add('flap-behind');   // flap is edge-on now, move it behind the letter
+    await wait(350);
+    scene.classList.add('letter-up');     // letter slides out of the pocket
+    await wait(1050);
+    scene.classList.add('letter-out');    // letter comes to the front and grows
+    await wait(850);
+    scene.classList.add('write');         // text appears left to right
+    await wait(1300);
+    scene.classList.add('heart-on');      // heart outline draws, then fills
+    await wait(1100);
+    scene.classList.add('beat');
+    burstHearts();
+  }
+
+  spawnBackgroundHearts();
+  stage.addEventListener('click', openEnvelope, { once: true });
+</script>
+</body>
+</html>
